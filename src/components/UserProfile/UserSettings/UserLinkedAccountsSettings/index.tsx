@@ -7,10 +7,14 @@ import Dropdown from '@app/components/Common/Dropdown';
 import PageTitle from '@app/components/Common/PageTitle';
 import LinkJellyfinQuickConnectModal from '@app/components/UserProfile/UserSettings/UserLinkedAccountsSettings/LinkJellyfinQuickConnectModal';
 import useSettings from '@app/hooks/useSettings';
-import { Permission, UserType, useUser } from '@app/hooks/useUser';
+import { Permission, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
-import { hasPlexAccount } from '@app/utils/mediaServer';
+import {
+  getJellyfinServerName,
+  hasJellyfinAccount,
+  hasPlexAccount,
+} from '@app/utils/mediaServer';
 import PlexOAuth from '@app/utils/plex';
 import { TrashIcon } from '@heroicons/react/24/solid';
 import { MediaServerType, ServerType } from '@server/constants/server';
@@ -73,18 +77,15 @@ const UserLinkedAccountsSettings = () => {
         type: ServerType.PLEX,
         username: user.plexUsername,
       });
-    if (user.userType === UserType.EMBY && user.jellyfinUsername)
+    if (user.jellyfinUsername)
       accounts.push({
-        type: ServerType.EMBY,
-        username: user.jellyfinUsername,
-      });
-    if (user.userType === UserType.JELLYFIN && user.jellyfinUsername)
-      accounts.push({
-        type: ServerType.JELLYFIN,
+        // Emby only when Emby is the media server; a Jellyfin connection next
+        // to Plex is always Jellyfin.
+        type: getJellyfinServerName(settings.currentSettings.mediaServerType),
         username: user.jellyfinUsername,
       });
     return accounts;
-  }, [user]);
+  }, [user, settings.currentSettings.mediaServerType]);
 
   const linkPlexAccount = async () => {
     setError(null);
@@ -121,14 +122,15 @@ const UserLinkedAccountsSettings = () => {
         setTimeout(() => linkPlexAccount(), 1500);
       },
       hide:
-        settings.currentSettings.mediaServerType !== MediaServerType.PLEX ||
+        !settings.currentSettings.plexLinkEnabled ||
         accounts.some((a) => a.type === ServerType.PLEX),
     },
     {
       name: ServerType.JELLYFIN,
       action: () => setShowJellyfinModal(true),
       hide:
-        settings.currentSettings.mediaServerType !== MediaServerType.JELLYFIN ||
+        settings.currentSettings.mediaServerType === MediaServerType.EMBY ||
+        !settings.currentSettings.jellyfinLinkEnabled ||
         accounts.some((a) => a.type === ServerType.JELLYFIN),
     },
     {
@@ -172,7 +174,24 @@ const UserLinkedAccountsSettings = () => {
     );
   }
 
-  const enableMediaServerUnlink = user?.id !== 1 && passwordInfo?.hasPassword;
+  // Unlinking must leave the user with a way back in: either a local password,
+  // or the account on the OTHER provider, whose sign-in must itself still be
+  // enabled. This mirrors hasRemainingLoginMethod() on the server — offering an
+  // unlink the server then rejects is worse than not offering it, so the check
+  // is per provider rather than "some other account exists".
+  const canUnlink = (type: ServerType) => {
+    if (user?.id === 1) {
+      return false;
+    }
+
+    if (passwordInfo?.hasPassword) {
+      return true;
+    }
+
+    return type === ServerType.PLEX
+      ? settings.currentSettings.jellyfinLogin && hasJellyfinAccount(user)
+      : settings.currentSettings.plexLogin && hasPlexAccount(user);
+  };
 
   return (
     <>
@@ -236,7 +255,7 @@ const UserLinkedAccountsSettings = () => {
                 </div>
               </div>
               <div className="flex-grow" />
-              {enableMediaServerUnlink && (
+              {canUnlink(acct.type) && (
                 <ConfirmButton
                   onClick={() => {
                     deleteRequest(
