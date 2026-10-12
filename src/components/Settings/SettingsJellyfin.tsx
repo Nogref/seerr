@@ -7,6 +7,7 @@ import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
+import { getJellyfinServerName } from '@app/utils/mediaServer';
 import { isValidURL } from '@app/utils/urlValidationHelper';
 import { ArrowDownOnSquareIcon } from '@heroicons/react/24/outline';
 import { ApiErrorCode } from '@server/constants/error';
@@ -245,12 +246,9 @@ const SettingsJellyfin: React.FC<SettingsJellyfinProps> = ({
   }
 
   const mediaServerFormatValues = {
-    mediaServerName:
-      settings.currentSettings.mediaServerType === MediaServerType.JELLYFIN
-        ? ServerType.JELLYFIN
-        : settings.currentSettings.mediaServerType === MediaServerType.EMBY
-          ? ServerType.EMBY
-          : undefined,
+    mediaServerName: getJellyfinServerName(
+      settings.currentSettings.mediaServerType
+    ),
   };
 
   return (
