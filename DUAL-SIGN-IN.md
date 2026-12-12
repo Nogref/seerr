@@ -29,7 +29,11 @@ another image works after restoring your config backup.
 3. Under **Settings → Secrets and variables → Actions**, add `DOCKER_USERNAME`
    and `DOCKER_TOKEN`: a Docker Hub username and a read-only access token.
    Seerr builds on Docker Hardened Images, which need a free Docker account.
-4. Run the **Build dual sign-in image** workflow (or push to the branch).
+4. Under **Settings → General → Default branch**, make `dual-sign-in` the
+   default. GitHub only offers _Run workflow_ for workflows on the default
+   branch.
+5. In **Actions**, run **Build dual sign-in image**. Later pushes to the branch
+   rebuild the image on their own.
 
 The image is published as `ghcr.io/<your-account>/seerr:dual-sign-in`. It is
 built for `linux/amd64`; for an ARM server, add `linux/arm64` in
