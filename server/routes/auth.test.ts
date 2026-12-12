@@ -158,7 +158,7 @@ async function authenticatedAgent(email: string, password: string) {
 function configureJellyfin() {
   const settings = getSettings();
   settings.main.mediaServerType = MediaServerType.JELLYFIN;
-  settings.main.newPlexLogin = true;
+  settings.main.jellyfinNewUserLogin = true;
   settings.jellyfin.ip = 'localhost';
   settings.jellyfin.port = 8096;
   settings.jellyfin.useSsl = false;
@@ -455,7 +455,7 @@ describe('POST /auth/jellyfin/quickconnect/authenticate', () => {
 
   it('creates a new user when newPlexLogin is enabled and user does not exist', async () => {
     const settings = getSettings();
-    settings.main.newPlexLogin = true;
+    settings.main.jellyfinNewUserLogin = true;
 
     authenticateQCMock.mock.mockImplementation(async () => ({
       User: {
@@ -501,7 +501,7 @@ describe('POST /auth/jellyfin/quickconnect/authenticate', () => {
 
   it('applies default permissions to newly created users', async () => {
     const settings = getSettings();
-    settings.main.newPlexLogin = true;
+    settings.main.jellyfinNewUserLogin = true;
     settings.main.defaultPermissions = 32;
 
     authenticateQCMock.mock.mockImplementation(async () => ({
@@ -529,7 +529,7 @@ describe('POST /auth/jellyfin/quickconnect/authenticate', () => {
 
   it('returns 403 when newPlexLogin is disabled and user does not exist', async () => {
     const settings = getSettings();
-    settings.main.newPlexLogin = false;
+    settings.main.jellyfinNewUserLogin = false;
 
     authenticateQCMock.mock.mockImplementation(async () => ({
       User: {

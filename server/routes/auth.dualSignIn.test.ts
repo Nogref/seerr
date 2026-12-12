@@ -136,7 +136,8 @@ setupTestDb();
 function configureJellyfin() {
   const settings = getSettings();
   settings.main.mediaServerType = MediaServerType.JELLYFIN;
-  settings.main.newPlexLogin = true;
+  settings.main.jellyfinNewUserLogin = true;
+  settings.main.plexNewUserLogin = false;
   settings.main.jellyfinLogin = true;
   settings.jellyfin.ip = 'localhost';
   settings.jellyfin.port = 8096;
@@ -156,7 +157,10 @@ function jellyfinBackendWithPlexAuth() {
 /** Plex is the media backend, with Jellyfin configured only for sign-in. */
 function plexBackendWithJellyfinAuth() {
   jellyfinBackendWithPlexAuth();
-  getSettings().main.mediaServerType = MediaServerType.PLEX;
+  const settings = getSettings();
+  settings.main.mediaServerType = MediaServerType.PLEX;
+  settings.main.plexNewUserLogin = true;
+  settings.main.jellyfinNewUserLogin = false;
 }
 
 describe('Jellyfin Quick Connect with per-provider sign-in', () => {
@@ -361,8 +365,9 @@ describe('POST /auth/jellyfin with Jellyfin as a secondary provider', () => {
     assert.strictEqual(saved.avatar, 'https://plex.tv/avatar.png');
   });
 
-  it('denies an unlinked Jellyfin account even when new sign-ins are allowed', async () => {
-    getSettings().main.newPlexLogin = true;
+  it('denies an unlinked Jellyfin account while new Jellyfin users are off, even if Plex allows them', async () => {
+    getSettings().main.plexNewUserLogin = true;
+    getSettings().main.jellyfinNewUserLogin = false;
 
     const res = await request(app)
       .post('/auth/jellyfin')
@@ -456,5 +461,146 @@ describe('media server sign-in when both providers are enabled', () => {
     });
     assert.strictEqual(saved.plexId, null);
     assert.strictEqual(saved.userType, UserType.JELLYFIN);
+  });
+});
+
+describe('new users from the sign-in-only server', () => {
+  beforeEach(() => {
+    getPlexUserMock.mock.resetCalls();
+    checkUserAccessMock.mock.resetCalls();
+    checkUserAccessMock.mock.mockImplementation(async () => false);
+  });
+
+  it('creates a Jellyfin user next to a Plex server when new Jellyfin users are on', async () => {
+    plexBackendWithJellyfinAuth();
+    getSettings().main.jellyfinNewUserLogin = true;
+    getSettings().main.defaultPermissions = 32;
+
+    const res = await request(app)
+      .post('/auth/jellyfin')
+      .send({ username: 'jellyfinuser', password: 'password' });
+
+    assert.strictEqual(res.status, 200);
+
+    const created = await getRepository(User).findOneOrFail({
+      where: { jellyfinUserId: JELLYFIN_ACCOUNT.User.Id },
+    });
+    assert.strictEqual(res.body.id, created.id);
+    assert.strictEqual(created.userType, UserType.JELLYFIN);
+    assert.strictEqual(created.email, 'jellyfinuser');
+    assert.strictEqual(created.permissions, 32);
+    assert.strictEqual(created.plexId, null);
+  });
+
+  it('creates a Jellyfin user through Quick Connect when new Jellyfin users are on', async () => {
+    plexBackendWithJellyfinAuth();
+    getSettings().main.jellyfinNewUserLogin = true;
+
+    const res = await request(app)
+      .post('/auth/jellyfin/quickconnect/authenticate')
+      .send({ secret: 'abc123def456abc123def456' });
+
+    assert.strictEqual(res.status, 200);
+
+    const created = await getRepository(User).findOneOrFail({
+      where: { jellyfinUserId: JELLYFIN_ACCOUNT.User.Id },
+    });
+    assert.strictEqual(created.userType, UserType.JELLYFIN);
+  });
+
+  it('never matches an existing user by name, even with new users on', async () => {
+    plexBackendWithJellyfinAuth();
+    getSettings().main.jellyfinNewUserLogin = true;
+    const existing = await getRepository(User).save(
+      new User({
+        email: 'jellyfinuser',
+        avatar: '',
+        userType: UserType.LOCAL,
+      })
+    );
+
+    const res = await request(app)
+      .post('/auth/jellyfin')
+      .send({ username: 'jellyfinuser', password: 'password' });
+
+    assert.strictEqual(res.status, 403);
+
+    const saved = await getRepository(User).findOneOrFail({
+      where: { id: existing.id },
+    });
+    assert.strictEqual(saved.jellyfinUserId, null);
+  });
+
+  it('creates a Plex user next to a Jellyfin server for an account the Plex server is shared with', async () => {
+    jellyfinBackendWithPlexAuth();
+    getSettings().main.plexNewUserLogin = true;
+    checkUserAccessMock.mock.mockImplementation(async () => true);
+
+    const res = await request(app)
+      .post('/auth/plex')
+      .send({ authToken: PLEX_ACCOUNT.authToken });
+
+    assert.strictEqual(res.status, 200);
+
+    const created = await getRepository(User).findOneOrFail({
+      where: { plexId: PLEX_ACCOUNT.id },
+    });
+    assert.strictEqual(res.body.id, created.id);
+    assert.strictEqual(created.userType, UserType.PLEX);
+    assert.strictEqual(created.email, PLEX_ACCOUNT.email);
+    assert.strictEqual(checkUserAccessMock.mock.callCount(), 1);
+  });
+
+  it('denies a Plex account the Plex server is not shared with', async () => {
+    jellyfinBackendWithPlexAuth();
+    getSettings().main.plexNewUserLogin = true;
+
+    const res = await request(app)
+      .post('/auth/plex')
+      .send({ authToken: PLEX_ACCOUNT.authToken });
+
+    assert.strictEqual(res.status, 403);
+    assert.strictEqual(
+      await getRepository(User).findOne({ where: { plexId: PLEX_ACCOUNT.id } }),
+      null
+    );
+  });
+
+  it('denies a Plex account whose email belongs to an existing user', async () => {
+    jellyfinBackendWithPlexAuth();
+    getSettings().main.plexNewUserLogin = true;
+    checkUserAccessMock.mock.mockImplementation(async () => true);
+    const existing = await getRepository(User).save(
+      new User({
+        email: PLEX_ACCOUNT.email,
+        avatar: '',
+        jellyfinUserId: 'jf-other-user-0001',
+        jellyfinUsername: 'other',
+        userType: UserType.JELLYFIN,
+      })
+    );
+
+    const res = await request(app)
+      .post('/auth/plex')
+      .send({ authToken: PLEX_ACCOUNT.authToken });
+
+    assert.strictEqual(res.status, 403);
+
+    const saved = await getRepository(User).findOneOrFail({
+      where: { id: existing.id },
+    });
+    assert.strictEqual(saved.plexId, null);
+  });
+
+  it('denies a new Plex account while new Plex users are off', async () => {
+    jellyfinBackendWithPlexAuth();
+    getSettings().main.plexNewUserLogin = false;
+    checkUserAccessMock.mock.mockImplementation(async () => true);
+
+    const res = await request(app)
+      .post('/auth/plex')
+      .send({ authToken: PLEX_ACCOUNT.authToken });
+
+    assert.strictEqual(res.status, 403);
   });
 });

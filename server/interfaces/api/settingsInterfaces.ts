@@ -39,6 +39,8 @@ export interface PublicSettingsResponse {
   jellyfinLogin: boolean;
   plexLinkEnabled: boolean;
   jellyfinLinkEnabled: boolean;
+  plexNewUserLogin: boolean;
+  jellyfinNewUserLogin: boolean;
   movie4kEnabled: boolean;
   series4kEnabled: boolean;
   discoverRegion: string;

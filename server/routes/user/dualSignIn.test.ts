@@ -590,3 +590,36 @@ describe('admin linking of a Jellyfin account', () => {
     }
   });
 });
+
+describe('POST /settings/main with per-server new-user sign-in', () => {
+  it('applies the single new-user switch to the media server only', async () => {
+    const settings = getSettings();
+    settings.main.plexNewUserLogin = true;
+    settings.main.jellyfinNewUserLogin = true;
+
+    const admin = await loginAsAdmin();
+    const res = await admin
+      .post('/api/v1/settings/main')
+      .send({ newPlexLogin: false });
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(settings.main.plexNewUserLogin, false);
+    assert.strictEqual(settings.main.jellyfinNewUserLogin, true);
+    assert.strictEqual(res.body.newPlexLogin, false);
+  });
+
+  it('saves the sign-in-only server switch on its own', async () => {
+    const settings = getSettings();
+    settings.main.plexNewUserLogin = true;
+    settings.main.jellyfinNewUserLogin = false;
+
+    const admin = await loginAsAdmin();
+    const res = await admin
+      .post('/api/v1/settings/main')
+      .send({ newPlexLogin: true, jellyfinNewUserLogin: true });
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(settings.main.plexNewUserLogin, true);
+    assert.strictEqual(settings.main.jellyfinNewUserLogin, true);
+  });
+});

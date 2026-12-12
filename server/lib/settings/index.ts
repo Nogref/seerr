@@ -157,7 +157,16 @@ export interface MainSettings {
   mediaServerLogin: boolean;
   plexLogin: boolean;
   jellyfinLogin: boolean;
+  /**
+   * New-user sign-in with the media server. Never read from here: it reads as
+   * the media server's own per-provider flag below, and `POST /settings/main`
+   * applies a written value to that flag.
+   */
   newPlexLogin: boolean;
+  /** Whether Plex sign-in may create users that do not exist yet. */
+  plexNewUserLogin: boolean;
+  /** Whether Jellyfin/Emby sign-in may create users that do not exist yet. */
+  jellyfinNewUserLogin: boolean;
   discoverRegion: string;
   streamingRegion: string;
   originalLanguage: string;
@@ -215,6 +224,8 @@ interface FullPublicSettings extends PublicSettings {
   jellyfinLogin: boolean;
   plexLinkEnabled: boolean;
   jellyfinLinkEnabled: boolean;
+  plexNewUserLogin: boolean;
+  jellyfinNewUserLogin: boolean;
   movie4kEnabled: boolean;
   series4kEnabled: boolean;
   discoverRegion: string;
@@ -442,6 +453,8 @@ class Settings {
         plexLogin: true,
         jellyfinLogin: true,
         newPlexLogin: true,
+        plexNewUserLogin: true,
+        jellyfinNewUserLogin: true,
         discoverRegion: '',
         streamingRegion: '',
         originalLanguage: '',
@@ -857,6 +870,22 @@ class Settings {
     return this.plexLoginEnabled || this.jellyfinLoginEnabled;
   }
 
+  /**
+   * The single new-user sign-in switch, read as the media server's own
+   * per-provider flag, as `mediaServerLoginEnabled` is for sign-in.
+   */
+  get newUserLoginEnabled(): boolean {
+    if (this.plexIsPrimary) {
+      return this.data.main.plexNewUserLogin;
+    }
+
+    if (this.jellyfinIsPrimary) {
+      return this.data.main.jellyfinNewUserLogin;
+    }
+
+    return this.data.main.newPlexLogin;
+  }
+
   get fullPublicSettings(): FullPublicSettings {
     return {
       ...this.data.public,
@@ -892,7 +921,12 @@ class Settings {
       emailEnabled: this.data.notifications.agents.email.enabled,
       userEmailRequired:
         this.data.notifications.agents.email.options.userEmailRequired,
-      newPlexLogin: this.data.main.newPlexLogin,
+      newPlexLogin: this.newUserLoginEnabled,
+      // Whether signing in can create a user, not just the stored switch.
+      plexNewUserLogin:
+        this.plexLoginEnabled && this.data.main.plexNewUserLogin,
+      jellyfinNewUserLogin:
+        this.jellyfinLoginEnabled && this.data.main.jellyfinNewUserLogin,
       youtubeUrl: this.data.main.youtubeUrl,
       versionCheck: this.data.main.versionCheck,
       plexClientIdentifier: this.data.clientId,

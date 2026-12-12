@@ -34,7 +34,9 @@ const messages = defineMessages('components.Settings.SettingsUsers', {
   mediaServerLoginTip:
     'Allow users to sign in using their {mediaServerName} account',
   mediaServerLoginTipSecondary:
-    '{mediaServerName} is not the media server, so only users who have linked their {mediaServerName} account from their profile will be able to sign in.',
+    '{mediaServerName} is not the media server, so it is used for sign-in only. Users can sign in with a {mediaServerName} account once it is linked to them, or get a new account if new {mediaServerName} sign-in is enabled below.',
+  newSecondaryLoginTip:
+    'Allow {mediaServerName} users who do not have an account here yet to sign in and get one. They are never matched to existing users by name or email: link the account to the user instead.',
   atLeastOneAuth: 'At least one authentication method must be selected.',
   newPlexLogin: 'Enable New {mediaServerName} Sign-In',
   newPlexLoginTip:
@@ -92,6 +94,9 @@ const SettingsUsers = () => {
   const plexIsPrimary = isPlexPrimary(settings.currentSettings.mediaServerType);
   const primaryLoginKey = plexIsPrimary ? 'plexLogin' : 'jellyfinLogin';
   const secondaryLoginKey = plexIsPrimary ? 'jellyfinLogin' : 'plexLogin';
+  const secondaryNewUserKey = plexIsPrimary
+    ? 'jellyfinNewUserLogin'
+    : 'plexNewUserLogin';
   const secondaryServerName = plexIsPrimary ? 'Jellyfin' : 'Plex';
 
   const mediaServerFormatValues = {
@@ -126,6 +131,7 @@ const SettingsUsers = () => {
             mediaServerLogin: data?.[primaryLoginKey],
             secondaryLogin: data?.[secondaryLoginKey],
             newPlexLogin: data?.newPlexLogin,
+            newSecondaryLogin: data?.[secondaryNewUserKey],
             movieQuotaLimit: data?.defaultQuotas.movie.quotaLimit ?? 0,
             movieQuotaDays: data?.defaultQuotas.movie.quotaDays ?? 7,
             tvQuotaLimit: data?.defaultQuotas.tv.quotaLimit ?? 0,
@@ -141,6 +147,7 @@ const SettingsUsers = () => {
                 mediaServerLogin: values.mediaServerLogin,
                 [secondaryLoginKey]: values.secondaryLogin,
                 newPlexLogin: values.newPlexLogin,
+                [secondaryNewUserKey]: values.newSecondaryLogin,
                 defaultQuotas: {
                   movie: {
                     quotaLimit: values.movieQuotaLimit,
@@ -276,6 +283,32 @@ const SettingsUsers = () => {
                       name="newPlexLogin"
                       onChange={() => {
                         setFieldValue('newPlexLogin', !values.newPlexLogin);
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="form-row">
+                  <label htmlFor="newSecondaryLogin" className="checkbox-label">
+                    {intl.formatMessage(messages.newPlexLogin, {
+                      mediaServerName: secondaryServerName,
+                    })}
+                    <span className="label-tip">
+                      {intl.formatMessage(messages.newSecondaryLoginTip, {
+                        mediaServerName: secondaryServerName,
+                      })}
+                    </span>
+                  </label>
+                  <div className="form-input-area">
+                    <Field
+                      type="checkbox"
+                      id="newSecondaryLogin"
+                      name="newSecondaryLogin"
+                      disabled={!values.secondaryLogin}
+                      onChange={() => {
+                        setFieldValue(
+                          'newSecondaryLogin',
+                          !values.newSecondaryLogin
+                        );
                       }}
                     />
                   </div>

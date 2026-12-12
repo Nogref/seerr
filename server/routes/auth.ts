@@ -68,6 +68,63 @@ authRoutes.get('/me', isAuthenticated(), async (req, res) => {
   });
 });
 
+/**
+ * Creates a user for a Plex account signing in while Plex is only a sign-in
+ * provider, or returns null if it may not have one.
+ *
+ * The bar is the one a Plex media server sets for new users: new-user sign-in
+ * is switched on for Plex, and the Plex server is shared with the account.
+ * The account's email must also be free. It is not used to match an existing
+ * user, since on this install the email belongs to the media server identity;
+ * that user links the Plex account instead.
+ */
+const createSecondaryPlexUser = async (
+  account: Awaited<ReturnType<PlexTvAPI['getUser']>>,
+  authToken: string
+): Promise<User | null> => {
+  const settings = getSettings();
+  const userRepository = getRepository(User);
+
+  if (!settings.main.plexNewUserLogin || !account.id) {
+    return null;
+  }
+
+  const email = (account.email ?? '').toLowerCase();
+  if (!email || (await userRepository.exists({ where: { email } }))) {
+    logger.warn(
+      'Not creating a user for a Plex account whose email is missing or belongs to an existing user',
+      { label: 'API', plexId: account.id, plexUsername: account.username }
+    );
+    return null;
+  }
+
+  const admin = await userRepository.findOne({
+    select: { id: true, plexId: true, plexToken: true },
+    where: { id: 1 },
+  });
+
+  const hasAccess =
+    !!admin?.plexToken &&
+    (account.id === admin.plexId ||
+      (await new PlexTvAPI(admin.plexToken).checkUserAccess(account.id)));
+
+  if (!hasAccess) {
+    return null;
+  }
+
+  const user = new User({
+    email,
+    plexUsername: account.username,
+    plexId: account.id,
+    plexToken: authToken,
+    permissions: settings.main.defaultPermissions,
+    avatar: account.thumb,
+    userType: UserType.PLEX,
+  });
+
+  return userRepository.save(user);
+};
+
 authRoutes.post('/plex', async (req, res, next) => {
   const settings = getSettings();
   const userRepository = getRepository(User);
@@ -93,9 +150,8 @@ authRoutes.post('/plex', async (req, res, next) => {
 
     if (!isInitialSetup && !settings.plexIsPrimary) {
       // Plex is only an authentication provider here, so it cannot vouch for
-      // accounts we have never seen: matching one to an existing user would
-      // mean guessing on email, which belongs to the primary provider. Require
-      // the account to have been linked first.
+      // an existing user by email, which belongs to the primary provider: an
+      // existing user must have linked the account first.
       const linkedUser = account.id
         ? await userRepository
             .createQueryBuilder('user')
@@ -104,8 +160,26 @@ authRoutes.post('/plex', async (req, res, next) => {
         : null;
 
       if (!linkedUser) {
-        logger.warn(
-          'Failed sign-in attempt by Plex user without a linked Seerr account',
+        const newUser = await createSecondaryPlexUser(account, body.authToken);
+
+        if (!newUser) {
+          logger.warn(
+            'Failed sign-in attempt by Plex user without a linked Seerr account',
+            {
+              label: 'API',
+              ip: req.ip,
+              plexId: account.id,
+              plexUsername: account.username,
+            }
+          );
+          return next({
+            status: 403,
+            message: 'Access denied.',
+          });
+        }
+
+        logger.info(
+          'Sign-in attempt from Plex user with access to the Plex server; creating new Seerr user',
           {
             label: 'API',
             ip: req.ip,
@@ -113,10 +187,12 @@ authRoutes.post('/plex', async (req, res, next) => {
             plexUsername: account.username,
           }
         );
-        return next({
-          status: 403,
-          message: 'Access denied.',
-        });
+
+        if (req.session) {
+          req.session.userId = newUser.id;
+        }
+
+        return res.status(200).json(newUser.filter());
       }
 
       // Only refresh what Plex owns. userType, avatar and email belong to the
@@ -169,6 +245,7 @@ authRoutes.post('/plex', async (req, res, next) => {
       // migration 0009 does for existing installs.
       settings.main.plexLogin = true;
       settings.main.jellyfinLogin = false;
+      settings.main.jellyfinNewUserLogin = false;
       await settings.save();
       startJobs();
 
@@ -222,7 +299,7 @@ authRoutes.post('/plex', async (req, res, next) => {
           user.userType = UserType.PLEX;
 
           await userRepository.save(user);
-        } else if (!settings.main.newPlexLogin) {
+        } else if (!settings.main.plexNewUserLogin) {
           logger.warn(
             'Failed sign-in attempt by unimported Plex user with access to the media server',
             {
@@ -286,6 +363,7 @@ authRoutes.post('/plex', async (req, res, next) => {
         // as for a newly created admin above.
         settings.main.plexLogin = true;
         settings.main.jellyfinLogin = false;
+        settings.main.jellyfinNewUserLogin = false;
         await settings.save();
         startJobs();
       }
@@ -424,6 +502,7 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
       // the Plex setup branch.
       settings.main.jellyfinLogin = true;
       settings.main.plexLogin = false;
+      settings.main.plexNewUserLogin = false;
 
       if (missingAdminUser) {
         logger.info(
@@ -532,25 +611,14 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
       }
 
       await userRepository.save(user);
-    } else if (!jellyfinIsPrimary) {
-      // Jellyfin is only an authentication provider here, so it cannot vouch
-      // for accounts we have never seen. Require an explicit link first.
+    } else if (!settings.main.jellyfinNewUserLogin) {
+      // An account that is not linked to anyone may only create a user when
+      // new-user sign-in is on for Jellyfin. Even then it is never matched to
+      // an existing user by name: that user links the account instead.
       logger.warn(
-        'Failed sign-in attempt by Jellyfin user without a linked Seerr account',
-        {
-          label: 'API',
-          ip: req.ip,
-          jellyfinUserId: account.User.Id,
-          jellyfinUsername: account.User.Name,
-        }
-      );
-      return next({
-        status: 403,
-        message: 'Access denied.',
-      });
-    } else if (!settings.main.newPlexLogin) {
-      logger.warn(
-        'Failed sign-in attempt by unimported Jellyfin user with access to the media server',
+        jellyfinIsPrimary
+          ? 'Failed sign-in attempt by unimported Jellyfin user with access to the media server'
+          : 'Failed sign-in attempt by Jellyfin user without a linked Seerr account',
         {
           label: 'API',
           ip: req.ip,
@@ -563,8 +631,26 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
         message: 'Access denied.',
       });
     } else if (!user) {
+      const email = (body.email || account.User.Name).toLowerCase();
+
+      if (await userRepository.exists({ where: { email } })) {
+        logger.warn(
+          'Failed sign-in attempt by unlinked Jellyfin user whose name is the email of an existing user',
+          {
+            label: 'API',
+            ip: req.ip,
+            jellyfinUserId: account.User.Id,
+            jellyfinUsername: account.User.Name,
+          }
+        );
+        return next({
+          status: 403,
+          message: 'Access denied.',
+        });
+      }
+
       logger.info(
-        'Sign-in attempt from Jellyfin user with access to the media server; creating new Seerr user',
+        'Sign-in attempt from Jellyfin user with access to the Jellyfin server; creating new Seerr user',
         {
           label: 'API',
           ip: req.ip,
@@ -573,15 +659,12 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
       );
 
       user = new User({
-        email: body.email,
+        email,
         jellyfinUsername: account.User.Name,
         jellyfinUserId: account.User.Id,
         jellyfinDeviceId: deviceId,
         permissions: settings.main.defaultPermissions,
-        userType:
-          settings.main.mediaServerType === MediaServerType.JELLYFIN
-            ? UserType.JELLYFIN
-            : UserType.EMBY,
+        userType: settings.jellyfinUserType,
       });
       user.avatar = getUserAvatarUrl(user);
 
@@ -863,11 +946,13 @@ authRoutes.post(
           user.avatar = getUserAvatarUrl(user);
         }
         await userRepository.save(user);
-      } else if (!settings.jellyfinIsPrimary) {
-        // Jellyfin is only an authentication provider here, so it cannot
-        // vouch for accounts that have never been linked.
+      } else if (!settings.main.jellyfinNewUserLogin) {
+        // As for password sign-in: an unlinked account may only create a
+        // user when new-user sign-in is on for Jellyfin.
         logger.warn(
-          'Failed Quick Connect sign-in attempt by Jellyfin user without a linked Seerr account',
+          settings.jellyfinIsPrimary
+            ? 'Failed Quick Connect sign-in attempt by unimported Jellyfin user'
+            : 'Failed Quick Connect sign-in attempt by Jellyfin user without a linked Seerr account',
           {
             label: 'API',
             ip: req.ip,
@@ -879,9 +964,13 @@ authRoutes.post(
           status: 403,
           message: 'Access denied.',
         });
-      } else if (!settings.main.newPlexLogin) {
+      } else if (
+        await userRepository.exists({
+          where: { email: account.User.Name.toLowerCase() },
+        })
+      ) {
         logger.warn(
-          'Failed Quick Connect sign-in attempt by unimported Jellyfin user',
+          'Failed Quick Connect sign-in attempt by unlinked Jellyfin user whose name is the email of an existing user',
           {
             label: 'API',
             ip: req.ip,
@@ -909,7 +998,7 @@ authRoutes.post(
           jellyfinUserId: account.User.Id,
           jellyfinDeviceId: deviceId,
           permissions: settings.main.defaultPermissions,
-          userType: UserType.JELLYFIN,
+          userType: settings.jellyfinUserType,
         });
         user.avatar = getUserAvatarUrl(user);
         await userRepository.save(user);

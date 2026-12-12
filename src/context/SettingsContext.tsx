@@ -35,6 +35,8 @@ const defaultSettings = {
   locale: 'en',
   emailEnabled: false,
   newPlexLogin: true,
+  plexNewUserLogin: false,
+  jellyfinNewUserLogin: false,
   youtubeUrl: '',
   versionCheck: true,
   plexClientIdentifier: '',

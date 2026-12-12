@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import { MediaServerType } from '@server/constants/server';
 import migrateSplitAuthProviders from './migrations/0009_split_auth_providers';
+import migrateSplitNewUserLogin from './migrations/0010_split_new_user_login';
 
 /**
  * Migrations are re-run on every boot, so the guards matter as much as the
@@ -97,5 +98,56 @@ describe('settings migration: split auth providers', () => {
     const twice = migrateSplitAuthProviders(structuredClone(once));
 
     assert.deepStrictEqual(twice, once);
+  });
+});
+
+describe('settings migration: split new-user sign-in', () => {
+  it('keeps new Plex users on a Plex install and leaves Jellyfin off', () => {
+    const migrated = migrateSplitNewUserLogin({
+      main: { mediaServerType: MediaServerType.PLEX, newPlexLogin: true },
+    });
+
+    assert.strictEqual(migrated.main.plexNewUserLogin, true);
+    assert.strictEqual(migrated.main.jellyfinNewUserLogin, false);
+  });
+
+  it('carries the switch to Jellyfin on a Jellyfin install', () => {
+    const migrated = migrateSplitNewUserLogin({
+      main: { mediaServerType: MediaServerType.JELLYFIN, newPlexLogin: false },
+    });
+
+    assert.strictEqual(migrated.main.plexNewUserLogin, false);
+    assert.strictEqual(migrated.main.jellyfinNewUserLogin, false);
+  });
+
+  it('treats an absent newPlexLogin as enabled', () => {
+    const migrated = migrateSplitNewUserLogin({
+      main: { mediaServerType: MediaServerType.EMBY },
+    });
+
+    assert.strictEqual(migrated.main.jellyfinNewUserLogin, true);
+  });
+
+  it('leaves an admin choice alone when re-run', () => {
+    const migrated = migrateSplitNewUserLogin({
+      main: {
+        mediaServerType: MediaServerType.PLEX,
+        newPlexLogin: true,
+        plexNewUserLogin: false,
+        jellyfinNewUserLogin: true,
+      },
+    });
+
+    assert.strictEqual(migrated.main.plexNewUserLogin, false);
+    assert.strictEqual(migrated.main.jellyfinNewUserLogin, true);
+  });
+
+  it('leaves an install that never finished setup on the defaults', () => {
+    const migrated = migrateSplitNewUserLogin({
+      main: { mediaServerType: MediaServerType.NOT_CONFIGURED },
+    });
+
+    assert.strictEqual(migrated.main.plexNewUserLogin, undefined);
+    assert.strictEqual(migrated.main.jellyfinNewUserLogin, undefined);
   });
 });

@@ -5,7 +5,6 @@ import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
-import { isPlexPrimary } from '@app/utils/mediaServer';
 import { MediaServerType, ServerType } from '@server/constants/server';
 import type { UserResultsResponse } from '@server/interfaces/api/userInterfaces';
 import axios from 'axios';
@@ -40,11 +39,8 @@ const JellyfinImportModal: React.FC<JellyfinImportProps> = ({
 }) => {
   const intl = useIntl();
   const settings = useSettings();
-  // Next to a Plex media server, Jellyfin is only a sign-in provider and never
-  // creates users on sign-in, whatever newPlexLogin says.
-  const newSignInEnabled =
-    settings.currentSettings.newPlexLogin &&
-    !isPlexPrimary(settings.currentSettings.mediaServerType);
+  // Whether these users could also have signed in to get an account.
+  const newSignInEnabled = settings.currentSettings.jellyfinNewUserLogin;
   const { addToast } = useToasts();
   const [isImporting, setImporting] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);

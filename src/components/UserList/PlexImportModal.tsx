@@ -172,7 +172,7 @@ const PlexImportModal = ({ onCancel, onComplete }: PlexImportProps) => {
     >
       {data?.length ? (
         <>
-          {settings.currentSettings.newPlexLogin && (
+          {settings.currentSettings.plexNewUserLogin && (
             <Alert
               title={intl.formatMessage(messages.newplexsigninenabled, {
                 strong: (msg: React.ReactNode) => (

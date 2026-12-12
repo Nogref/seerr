@@ -68,6 +68,7 @@ const filteredMainSettings = (
   const settings = {
     ...main,
     mediaServerLogin: getSettings().mediaServerLoginEnabled,
+    newPlexLogin: getSettings().newUserLoginEnabled,
   };
 
   if (!user?.hasPermission(Permission.ADMIN)) {
@@ -114,6 +115,22 @@ settingsRoutes.post('/main', async (req, res, next) => {
       body.jellyfinLogin === undefined
     ) {
       body.jellyfinLogin = body.mediaServerLogin;
+    }
+  }
+
+  // Likewise the single new-user switch governs the media server's own
+  // new-user sign-in.
+  if (typeof body.newPlexLogin === 'boolean') {
+    const mediaServerType =
+      body.mediaServerType ?? settings.main.mediaServerType;
+
+    if (isPlexPrimary(mediaServerType) && body.plexNewUserLogin === undefined) {
+      body.plexNewUserLogin = body.newPlexLogin;
+    } else if (
+      isJellyfinPrimary(mediaServerType) &&
+      body.jellyfinNewUserLogin === undefined
+    ) {
+      body.jellyfinNewUserLogin = body.newPlexLogin;
     }
   }
 
