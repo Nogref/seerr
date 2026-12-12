@@ -9,6 +9,16 @@ import type {
   UserSettingsGeneralResponse,
   UserSettingsNotificationsResponse,
 } from '@server/interfaces/api/userSettingsInterfaces';
+import type {
+  JellyfinLinkCandidate,
+  PlexLinkCandidate,
+} from '@server/lib/linkCandidates';
+import {
+  LinkCandidatesUnavailableError,
+  getJellyfinLinkCandidates,
+  getPlexLinkCandidates,
+  isLikelyMatch,
+} from '@server/lib/linkCandidates';
 import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -16,13 +26,15 @@ import { isAuthenticated } from '@server/middleware/auth';
 import { quickConnectSecret } from '@server/routes/auth';
 import { ApiError } from '@server/types/error';
 import { getHostname } from '@server/utils/getHostname';
+import { normalizeJellyfinGuid } from '@server/utils/jellyfin';
 import {
   isOwnProfile,
   isOwnProfileOrAdmin,
 } from '@server/utils/profileMiddleware';
 import { Router } from 'express';
+import { sortBy } from 'lodash';
 import net from 'net';
-import { Not } from 'typeorm';
+import { IsNull, Not } from 'typeorm';
 import { canMakePermissionsChange, canModifyUser } from '.';
 
 const userSettingsRoutes = Router({ mergeParams: true });
@@ -608,6 +620,277 @@ userSettingsRoutes.post<{ secret: string }>(
       const status = e instanceof ApiError ? e.statusCode : 500;
       return res.status(status).send();
     }
+  }
+);
+
+/**
+ * Linking by an admin. A user linking their own account proves they own it by
+ * signing in to it; an admin instead picks from the accounts the servers
+ * already trust: the Plex share list, or the Jellyfin server's users. Only
+ * admins may do this, since a linked account can sign in as the user.
+ */
+
+/** Loads the target user, or answers why the requester may not link for them. */
+const loadLinkTarget = async (
+  req: { params: { id: string }; user?: User },
+  res: { status: (code: number) => { json: (body: unknown) => unknown } }
+): Promise<User | null> => {
+  const user = await getRepository(User).findOne({
+    where: { id: Number(req.params.id) },
+  });
+
+  if (!user) {
+    res.status(404).json({ message: 'User not found.' });
+    return null;
+  }
+
+  if (!canModifyUser(user, req.user)) {
+    res.status(403).json({
+      message: "You do not have permission to modify this user's settings.",
+    });
+    return null;
+  }
+
+  return user;
+};
+
+const sendCandidateError = (
+  e: unknown,
+  res: { status: (code: number) => { json: (body: unknown) => unknown } }
+) => {
+  if (e instanceof LinkCandidatesUnavailableError) {
+    return res.status(400).json({ message: e.message });
+  }
+
+  logger.error('Failed to list accounts to link', {
+    label: 'API',
+    errorMessage: e instanceof Error ? e.message : String(e),
+  });
+  return res.status(502).json({ message: 'Unable to reach the server.' });
+};
+
+userSettingsRoutes.get<{ id: string }>(
+  '/linked-accounts/plex/candidates',
+  isAuthenticated(Permission.ADMIN),
+  async (req, res) => {
+    const user = await loadLinkTarget(req, res);
+    if (!user) return;
+
+    try {
+      const candidates = await getPlexLinkCandidates();
+      const linkedIds = new Set(
+        (
+          await getRepository(User).find({
+            select: { id: true, plexId: true },
+            where: { plexId: Not(IsNull()) },
+          })
+        ).map((linked) => linked.plexId)
+      );
+
+      return res.status(200).json(
+        sortBy(
+          candidates
+            .filter((candidate) => !linkedIds.has(candidate.id))
+            .map((candidate) => ({
+              ...candidate,
+              suggested: isLikelyMatch(user, candidate),
+            })),
+          [(c) => !c.suggested, (c) => c.username.toLowerCase()]
+        )
+      );
+    } catch (e) {
+      return sendCandidateError(e, res);
+    }
+  }
+);
+
+userSettingsRoutes.get<{ id: string }>(
+  '/linked-accounts/jellyfin/candidates',
+  isAuthenticated(Permission.ADMIN),
+  async (req, res) => {
+    const user = await loadLinkTarget(req, res);
+    if (!user) return;
+
+    try {
+      const candidates = await getJellyfinLinkCandidates();
+      const linkedIds = new Set(
+        (
+          await getRepository(User).find({
+            select: { id: true, jellyfinUserId: true },
+            where: { jellyfinUserId: Not(IsNull()) },
+          })
+        ).map((linked) => normalizeJellyfinGuid(linked.jellyfinUserId))
+      );
+
+      return res.status(200).json(
+        sortBy(
+          candidates
+            .filter((candidate) => !linkedIds.has(candidate.id))
+            .map((candidate) => ({
+              ...candidate,
+              suggested: isLikelyMatch(user, candidate),
+            })),
+          [(c) => !c.suggested, (c) => c.username.toLowerCase()]
+        )
+      );
+    } catch (e) {
+      return sendCandidateError(e, res);
+    }
+  }
+);
+
+userSettingsRoutes.post<{ id: string }, unknown, { plexId?: number }>(
+  '/linked-accounts/plex/admin',
+  isAuthenticated(Permission.ADMIN),
+  async (req, res) => {
+    const settings = getSettings();
+    const userRepository = getRepository(User);
+
+    if (!settings.plexLinkEnabled) {
+      return res.status(400).json({ message: 'Plex sign-in is disabled.' });
+    }
+
+    const plexId = Number(req.body.plexId);
+    if (!Number.isInteger(plexId) || plexId <= 0) {
+      return res
+        .status(400)
+        .json({ message: 'A Plex account ID is required.' });
+    }
+
+    const user = await loadLinkTarget(req, res);
+    if (!user) return;
+
+    if (user.plexId) {
+      return res
+        .status(422)
+        .json({ message: 'This user already has a Plex account linked.' });
+    }
+
+    if (await userRepository.exists({ where: { plexId } })) {
+      return res.status(422).json({
+        message: 'This Plex account is already linked to a Seerr user.',
+      });
+    }
+
+    let candidate: PlexLinkCandidate | undefined;
+    try {
+      candidate = (await getPlexLinkCandidates()).find((c) => c.id === plexId);
+    } catch (e) {
+      return sendCandidateError(e, res);
+    }
+
+    if (!candidate) {
+      return res.status(404).json({
+        message: 'This Plex account does not have access to your Plex server.',
+      });
+    }
+
+    if (settings.plexIsPrimary) {
+      // On a Plex media server, Plex sign-in rewrites the user's email and
+      // avatar from plex.tv, so take them now. The email must be free, or the
+      // next sign-in would fail.
+      const email = candidate.email.toLowerCase();
+
+      if (
+        email &&
+        email !== user.email &&
+        (await userRepository.exists({ where: { email } }))
+      ) {
+        return res.status(422).json({
+          message:
+            "Another user already has this Plex account's email. Merge the two users instead.",
+        });
+      }
+
+      if (email) {
+        user.email = email;
+      }
+      user.avatar = candidate.thumb;
+    }
+
+    user.plexId = candidate.id;
+    user.plexUsername = candidate.username;
+    user.userType = user.resolveUserType();
+    await userRepository.save(user);
+
+    logger.info('Admin linked a Plex account to a user', {
+      label: 'API',
+      adminId: req.user?.id,
+      userId: user.id,
+      plexId: candidate.id,
+    });
+
+    return res.status(204).send();
+  }
+);
+
+userSettingsRoutes.post<{ id: string }, unknown, { jellyfinUserId?: string }>(
+  '/linked-accounts/jellyfin/admin',
+  isAuthenticated(Permission.ADMIN),
+  async (req, res) => {
+    const settings = getSettings();
+    const userRepository = getRepository(User);
+
+    if (!settings.jellyfinLinkEnabled) {
+      return res.status(400).json({ message: 'Jellyfin sign-in is disabled.' });
+    }
+
+    const jellyfinUserId = normalizeJellyfinGuid(req.body.jellyfinUserId);
+    if (!jellyfinUserId) {
+      return res
+        .status(400)
+        .json({ message: 'A Jellyfin user ID is required.' });
+    }
+
+    const user = await loadLinkTarget(req, res);
+    if (!user) return;
+
+    if (user.jellyfinUserId) {
+      return res
+        .status(422)
+        .json({ message: 'This user already has a Jellyfin account linked.' });
+    }
+
+    if (await userRepository.exists({ where: { jellyfinUserId } })) {
+      return res.status(422).json({
+        message: 'This Jellyfin account is already linked to a Seerr user.',
+      });
+    }
+
+    let candidate: JellyfinLinkCandidate | undefined;
+    try {
+      candidate = (await getJellyfinLinkCandidates()).find(
+        (c) => c.id === jellyfinUserId
+      );
+    } catch (e) {
+      return sendCandidateError(e, res);
+    }
+
+    if (!candidate) {
+      return res
+        .status(404)
+        .json({ message: 'This user does not exist on your Jellyfin server.' });
+    }
+
+    user.jellyfinUserId = candidate.id;
+    user.jellyfinUsername = candidate.username;
+
+    // The avatar follows the media server identity.
+    if (settings.jellyfinIsPrimary) {
+      user.avatar = `/avatarproxy/${candidate.id}`;
+    }
+
+    user.userType = user.resolveUserType();
+    await userRepository.save(user);
+
+    logger.info('Admin linked a Jellyfin account to a user', {
+      label: 'API',
+      adminId: req.user?.id,
+      userId: user.id,
+      jellyfinUserId: candidate.id,
+    });
+
+    return res.status(204).send();
   }
 );
 

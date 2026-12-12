@@ -23,6 +23,7 @@ import { useRouter } from 'next/router';
 import { useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import useSWR from 'swr';
+import AdminLinkAccountModal from './AdminLinkAccountModal';
 import LinkJellyfinModal from './LinkJellyfinModal';
 
 const messages = defineMessages(
@@ -53,7 +54,8 @@ const UserLinkedAccountsSettings = () => {
   const intl = useIntl();
   const settings = useSettings();
   const router = useRouter();
-  const { user: currentUser } = useUser();
+  const { user: currentUser, hasPermission: currentUserHasPermission } =
+    useUser();
   const {
     user,
     hasPermission,
@@ -66,6 +68,9 @@ const UserLinkedAccountsSettings = () => {
   const [showJellyfinQuickConnectModal, setShowJellyfinQuickConnectModal] =
     useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [adminLinkProvider, setAdminLinkProvider] = useState<
+    'plex' | 'jellyfin' | null
+  >(null);
 
   const applicationName = settings.currentSettings.applicationTitle;
 
@@ -139,6 +144,33 @@ const UserLinkedAccountsSettings = () => {
       hide:
         settings.currentSettings.mediaServerType !== MediaServerType.EMBY ||
         accounts.some((a) => a.type === ServerType.EMBY),
+    },
+  ].filter((l) => !l.hide);
+
+  const jellyfinServerName = getJellyfinServerName(
+    settings.currentSettings.mediaServerType
+  );
+
+  // An admin viewing someone else's profile links from the accounts the
+  // servers already trust, so no password or sign-in is needed.
+  const isAdminView =
+    !!user &&
+    currentUser?.id !== user.id &&
+    currentUserHasPermission(Permission.ADMIN);
+  const adminLinkable = [
+    {
+      provider: 'plex' as const,
+      name: ServerType.PLEX,
+      hide:
+        !settings.currentSettings.plexLinkEnabled ||
+        accounts.some((a) => a.type === ServerType.PLEX),
+    },
+    {
+      provider: 'jellyfin' as const,
+      name: jellyfinServerName,
+      hide:
+        !settings.currentSettings.jellyfinLinkEnabled ||
+        accounts.some((a) => a.type === jellyfinServerName),
     },
   ].filter((l) => !l.hide);
 
@@ -224,6 +256,20 @@ const UserLinkedAccountsSettings = () => {
             </Dropdown>
           </div>
         )}
+        {isAdminView && !!adminLinkable.length && (
+          <div>
+            <Dropdown text="Link Account" buttonType="ghost">
+              {adminLinkable.map(({ provider, name }) => (
+                <Dropdown.Item
+                  key={provider}
+                  onClick={() => setAdminLinkProvider(provider)}
+                >
+                  {name}
+                </Dropdown.Item>
+              ))}
+            </Dropdown>
+          </div>
+        )}
       </div>
       {error && <Alert title={error} type="error" />}
       {accounts.length ? (
@@ -277,6 +323,25 @@ const UserLinkedAccountsSettings = () => {
             {intl.formatMessage(messages.noLinkedAccounts)}
           </h3>
         </div>
+      )}
+
+      {user && (
+        <AdminLinkAccountModal
+          show={adminLinkProvider !== null}
+          provider={adminLinkProvider ?? 'plex'}
+          serverName={
+            adminLinkProvider === 'jellyfin'
+              ? jellyfinServerName
+              : ServerType.PLEX
+          }
+          userId={user.id}
+          displayName={user.displayName}
+          onClose={() => setAdminLinkProvider(null)}
+          onSave={() => {
+            setAdminLinkProvider(null);
+            revalidateUser();
+          }}
+        />
       )}
 
       <LinkJellyfinModal

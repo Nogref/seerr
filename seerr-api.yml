@@ -5397,6 +5397,142 @@ paths:
           description: Account already linked
         '500':
           description: Server error
+  /user/{userId}/settings/linked-accounts/plex/candidates:
+    get:
+      summary: List Plex accounts an admin can link to a user
+      description: Lists Plex accounts that are not linked to any user yet, with likely matches for this user first. Requires `ADMIN` permission.
+      tags:
+        - users
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Accounts that can be linked
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: number
+                    username:
+                      type: string
+                    email:
+                      type: string
+                    thumb:
+                      type: string
+                    suggested:
+                      type: boolean
+        '400':
+          description: Plex is not configured
+        '403':
+          description: Not allowed to modify this user
+  /user/{userId}/settings/linked-accounts/plex/admin:
+    post:
+      summary: Link a Plex account to a user as an admin
+      description: Links a Plex account the Plex server is shared with to the user, without the user signing in to it. Requires `ADMIN` permission.
+      tags:
+        - users
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plexId:
+                  type: number
+              required:
+                - plexId
+      responses:
+        '204':
+          description: Linking account succeeded
+        '400':
+          description: Invalid request, or linking is disabled
+        '403':
+          description: Not allowed to modify this user
+        '404':
+          description: The account is not available to link
+        '422':
+          description: The user or the account is already linked
+  /user/{userId}/settings/linked-accounts/jellyfin/candidates:
+    get:
+      summary: List Jellyfin/Emby accounts an admin can link to a user
+      description: Lists Jellyfin/Emby accounts that are not linked to any user yet, with likely matches for this user first. Requires `ADMIN` permission.
+      tags:
+        - users
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Accounts that can be linked
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    username:
+                      type: string
+                    suggested:
+                      type: boolean
+        '400':
+          description: Jellyfin/Emby is not configured
+        '403':
+          description: Not allowed to modify this user
+  /user/{userId}/settings/linked-accounts/jellyfin/admin:
+    post:
+      summary: Link a Jellyfin/Emby account to a user as an admin
+      description: Links a user of the Jellyfin/Emby server to the user, without the user signing in to it. Requires `ADMIN` permission.
+      tags:
+        - users
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                jellyfinUserId:
+                  type: string
+              required:
+                - jellyfinUserId
+      responses:
+        '204':
+          description: Linking account succeeded
+        '400':
+          description: Invalid request, or linking is disabled
+        '403':
+          description: Not allowed to modify this user
+        '404':
+          description: The account is not available to link
+        '422':
+          description: The user or the account is already linked
   /user/{userId}/settings/notifications:
     get:
       summary: Get notification settings for a user
