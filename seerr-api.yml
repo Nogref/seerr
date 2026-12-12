@@ -4691,6 +4691,58 @@ paths:
                 $ref: '#/components/schemas/User'
         '404':
           description: User not found
+  /user/{userId}/merge:
+    post:
+      summary: Merge another user into this user
+      description: >-
+        Moves the requests, issues, comments, watchlist and blocklist entries,
+        push subscriptions and override rules of the user given in the body to
+        this user, links their Plex and Jellyfin accounts to this user, and
+        deletes them. This user's email, password, permissions and settings are
+        kept. Requires `ADMIN` permission.
+      tags:
+        - users
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          description: The user to keep
+          schema:
+            type: number
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mergeUserId:
+                  type: number
+                  description: The user to merge in and remove
+              required:
+                - mergeUserId
+      responses:
+        '200':
+          description: Users merged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  moved:
+                    type: object
+                    additionalProperties:
+                      type: number
+        '400':
+          description: Invalid merge, such as removing the owner or yourself
+        '403':
+          description: Not allowed to modify these users
+        '404':
+          description: User not found
+        '422':
+          description: Both users have a different account linked on the same server
   /user/{userId}/requests:
     get:
       summary: Get requests for a specific user

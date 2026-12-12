@@ -9,6 +9,7 @@ import PageTitle from '@app/components/Common/PageTitle';
 import SensitiveInput from '@app/components/Common/SensitiveInput';
 import Table from '@app/components/Common/Table';
 import BulkEditModal from '@app/components/UserList/BulkEditModal';
+import MergeUsersModal from '@app/components/UserList/MergeUsersModal';
 import PlexImportModal from '@app/components/UserList/PlexImportModal';
 import useDebouncedState from '@app/hooks/useDebouncedState';
 import useSettings from '@app/hooks/useSettings';
@@ -21,6 +22,7 @@ import defineMessages from '@app/utils/defineMessages';
 import { isJellyfinPrimary, isPlexPrimary } from '@app/utils/mediaServer';
 import { Transition } from '@headlessui/react';
 import {
+  ArrowsRightLeftIcon,
   BarsArrowDownIcon,
   BarsArrowUpIcon,
   ChevronDownIcon,
@@ -56,6 +58,7 @@ const messages = defineMessages('components.UserList', {
   role: 'Role',
   created: 'Joined',
   bulkedit: 'Bulk Edit',
+  mergeusers: 'Merge',
   owner: 'Owner',
   admin: 'Admin',
   plexuser: 'Plex User',
@@ -186,6 +189,7 @@ const UserList = () => {
     isOpen: false,
   });
   const [showBulkEditModal, setShowBulkEditModal] = useState(false);
+  const [showMergeModal, setShowMergeModal] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<number[]>([]);
 
   useEffect(() => {
@@ -303,6 +307,10 @@ const UserList = () => {
     );
   };
   const isUserSelected = (userId: number) => selectedUsers.includes(userId);
+  const mergeSource =
+    selectedUsers.length === 1
+      ? data?.results.find((u) => u.id === selectedUsers[0])
+      : undefined;
   const toggleAllUsers = () => {
     if (
       data &&
@@ -635,6 +643,29 @@ const UserList = () => {
         leave="transition-opacity duration-300"
         leaveFrom="opacity-100"
         leaveTo="opacity-0"
+        show={showMergeModal && !!mergeSource}
+      >
+        {mergeSource && (
+          <MergeUsersModal
+            user={mergeSource}
+            onCancel={() => setShowMergeModal(false)}
+            onComplete={() => {
+              setShowMergeModal(false);
+              setSelectedUsers([]);
+              revalidate();
+            }}
+          />
+        )}
+      </Transition>
+
+      <Transition
+        as="div"
+        enter="transition-opacity duration-300"
+        enterFrom="opacity-0"
+        enterTo="opacity-100"
+        leave="transition-opacity duration-300"
+        leaveFrom="opacity-100"
+        leaveTo="opacity-0"
         show={showImportModal}
       >
         {settings.currentSettings.mediaServerType === MediaServerType.PLEX ? (
@@ -870,7 +901,7 @@ const UserList = () => {
             </SortableColumnHeader>
             <Table.TH className="w-1/12 min-w-[12rem] whitespace-nowrap text-right">
               {(data.results ?? []).length > 1 && (
-                <div className="flex justify-end">
+                <div className="flex flex-col justify-end gap-2">
                   <Button
                     buttonType="warning"
                     className="w-full"
@@ -880,6 +911,18 @@ const UserList = () => {
                     <PencilIcon />
                     <span>{intl.formatMessage(messages.bulkedit)}</span>
                   </Button>
+                  {currentHasPermission(Permission.ADMIN) && (
+                    // Merges the one selected user into a user chosen next.
+                    <Button
+                      buttonType="danger"
+                      className="w-full"
+                      onClick={() => setShowMergeModal(true)}
+                      disabled={!mergeSource}
+                    >
+                      <ArrowsRightLeftIcon />
+                      <span>{intl.formatMessage(messages.mergeusers)}</span>
+                    </Button>
+                  )}
                 </div>
               )}
             </Table.TH>

@@ -16,6 +16,7 @@ import type {
   UserResultsResponse,
   UserWatchDataResponse,
 } from '@server/interfaces/api/userInterfaces';
+import { MergeUsersError, mergeUsers } from '@server/lib/mergeUsers';
 import { Permission, hasPermission } from '@server/lib/permissions';
 import { findPlexUserMatch } from '@server/lib/plexUserMatch';
 import { getSettings } from '@server/lib/settings';
@@ -450,6 +451,66 @@ router.get<{ jellyfinUserId: string }>(
 );
 
 router.use('/:id/settings', userSettingsRoutes);
+
+/**
+ * Merges the user given in the body into the user in the path, which is kept.
+ * See mergeUsers() for what moves over.
+ */
+router.post<{ id: string }, unknown, { mergeUserId?: number }>(
+  '/:id/merge',
+  isAuthenticated(Permission.ADMIN),
+  async (req, res, next) => {
+    const keepId = Number(req.params.id);
+    const removeId = Number(req.body.mergeUserId);
+
+    if (!Number.isInteger(keepId) || !Number.isInteger(removeId)) {
+      return next({ status: 400, message: 'Two users are required.' });
+    }
+
+    if (removeId === req.user?.id) {
+      return next({
+        status: 400,
+        message:
+          'You cannot remove your own account. Merge the other user into it instead.',
+      });
+    }
+
+    const userRepository = getRepository(User);
+    const [keep, remove] = await Promise.all([
+      userRepository.findOne({ where: { id: keepId } }),
+      userRepository.findOne({ where: { id: removeId } }),
+    ]);
+
+    if (!keep || !remove) {
+      return next({ status: 404, message: 'User not found.' });
+    }
+
+    if (!canModifyUser(keep, req.user) || !canModifyUser(remove, req.user)) {
+      return next({
+        status: 403,
+        message: 'You do not have permission to modify these users.',
+      });
+    }
+
+    try {
+      const { user, moved } = await mergeUsers(keepId, removeId);
+
+      return res.status(200).json({ user: user.filter(true), moved });
+    } catch (e) {
+      if (e instanceof MergeUsersError) {
+        return next({ status: e.status, message: e.message });
+      }
+
+      logger.error('Something went wrong merging users', {
+        label: 'API',
+        keepId,
+        removeId,
+        errorMessage: e.message,
+      });
+      return next({ status: 500, message: 'Unable to merge the users.' });
+    }
+  }
+);
 
 router.get<{ id: string }, UserRequestsResponse>(
   '/:id/requests',

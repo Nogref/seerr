@@ -1,18 +1,34 @@
 import assert from 'node:assert/strict';
-import { before, beforeEach, describe, it, mock } from 'node:test';
+import { after, before, beforeEach, describe, it, mock } from 'node:test';
 
 import JellyfinAPI from '@server/api/jellyfin';
 import PlexTvAPI from '@server/api/plextv';
+import { IssueType } from '@server/constants/issue';
+import {
+  MediaRequestStatus,
+  MediaStatus,
+  MediaType,
+} from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
 import { UserType } from '@server/constants/user';
 import { getRepository } from '@server/datasource';
+import { Blocklist } from '@server/entity/Blocklist';
+import Issue from '@server/entity/Issue';
+import IssueComment from '@server/entity/IssueComment';
+import Media from '@server/entity/Media';
+import { MediaRequest } from '@server/entity/MediaRequest';
+import OverrideRule from '@server/entity/OverrideRule';
 import { User } from '@server/entity/User';
+import { UserPushSubscription } from '@server/entity/UserPushSubscription';
+import { Watchlist } from '@server/entity/Watchlist';
 import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import { syncUserTypes } from '@server/lib/userTypes';
 import { checkUser, isAuthenticated } from '@server/middleware/auth';
 import authRoutes from '@server/routes/auth';
 import settingsRoutes from '@server/routes/settings';
+import { IssueCommentSubscriber } from '@server/subscriber/IssueCommentSubscriber';
+import { IssueSubscriber } from '@server/subscriber/IssueSubscriber';
 import { setupTestDb } from '@server/test/db';
 import cookieParser from 'cookie-parser';
 import type { Express } from 'express';
@@ -621,5 +637,295 @@ describe('POST /settings/main with per-server new-user sign-in', () => {
     assert.strictEqual(res.status, 200);
     assert.strictEqual(settings.main.plexNewUserLogin, true);
     assert.strictEqual(settings.main.jellyfinNewUserLogin, true);
+  });
+});
+
+describe('POST /user/:id/merge', () => {
+  // Saving fixtures would otherwise send notifications, which look titles up
+  // on TMDB.
+  const notificationMocks: { mock: { restore: () => void } }[] = [];
+
+  before(() => {
+    notificationMocks.push(
+      mock.method(MediaRequest, 'sendNotification', async () => undefined),
+      mock.method(
+        IssueSubscriber.prototype as unknown as Record<string, () => void>,
+        'afterInsert',
+        () => undefined
+      ),
+      mock.method(
+        IssueCommentSubscriber.prototype as unknown as Record<
+          string,
+          () => Promise<void>
+        >,
+        'afterInsert',
+        async () => undefined
+      )
+    );
+  });
+
+  after(() => {
+    notificationMocks.forEach((m) => m.mock.restore());
+  });
+
+  async function saveMedia(tmdbId: number) {
+    return getRepository(Media).save(
+      new Media({
+        mediaType: MediaType.MOVIE,
+        tmdbId,
+        status: MediaStatus.UNKNOWN,
+        status4k: MediaStatus.UNKNOWN,
+      })
+    );
+  }
+
+  async function savePair() {
+    const userRepository = getRepository(User);
+    const keep = await userRepository.save(
+      new User({
+        email: 'keep@seerr.dev',
+        username: 'keep',
+        avatar: 'https://plex.tv/keep.png',
+        plexId: 8001,
+        plexUsername: 'keep-plex',
+        permissions: Permission.REQUEST,
+        userType: UserType.PLEX,
+      })
+    );
+    const remove = await userRepository.save(
+      new User({
+        email: 'keepjf',
+        avatar: '/avatarproxy/jf-remove',
+        jellyfinUserId: 'ddddddddddddddddddddddddddddddd1',
+        jellyfinUsername: 'keepjf',
+        jellyfinDeviceId: 'device-1',
+        permissions: Permission.ADMIN,
+        userType: UserType.JELLYFIN,
+      })
+    );
+    return { keep, remove };
+  }
+
+  it('moves everything to the kept user and deletes the other', async () => {
+    const { keep, remove } = await savePair();
+    const media = await saveMedia(9001);
+    const otherMedia = await saveMedia(9002);
+    const blockedMedia = await saveMedia(9003);
+
+    const request = await getRepository(MediaRequest).save(
+      new MediaRequest({
+        type: MediaType.MOVIE,
+        status: MediaRequestStatus.PENDING,
+        media,
+        requestedBy: remove,
+        modifiedBy: remove,
+        is4k: false,
+      })
+    );
+    const issue = await getRepository(Issue).save(
+      new Issue({
+        issueType: IssueType.VIDEO,
+        media,
+        createdBy: remove,
+      })
+    );
+    await getRepository(IssueComment).save(
+      new IssueComment({ issue, user: remove, message: 'Broken' })
+    );
+    await getRepository(Blocklist).save(
+      new Blocklist({
+        mediaType: MediaType.MOVIE,
+        tmdbId: 9003,
+        title: 'Blocked',
+        user: remove,
+        media: blockedMedia,
+      })
+    );
+    // The same title on both watchlists, plus one only the removed user has.
+    for (const [owner, item] of [
+      [keep, media],
+      [remove, media],
+      [remove, otherMedia],
+    ] as const) {
+      await getRepository(Watchlist).save(
+        new Watchlist({
+          mediaType: MediaType.MOVIE,
+          tmdbId: item.tmdbId,
+          title: `Movie ${item.tmdbId}`,
+          ratingKey: `rk-${item.tmdbId}`,
+          requestedBy: owner,
+          media: item,
+        })
+      );
+    }
+    for (const [owner, endpoint] of [
+      [keep, 'https://push/a'],
+      [remove, 'https://push/a'],
+      [remove, 'https://push/b'],
+    ] as const) {
+      await getRepository(UserPushSubscription).save(
+        new UserPushSubscription({
+          user: owner,
+          endpoint,
+          p256dh: 'key',
+          auth: 'auth',
+        })
+      );
+    }
+    const rule = await getRepository(OverrideRule).save(
+      new OverrideRule({ users: `${remove.id},${keep.id}` })
+    );
+
+    const admin = await loginAsAdmin();
+    const res = await admin
+      .post(`/api/v1/user/${keep.id}/merge`)
+      .send({ mergeUserId: remove.id });
+
+    assert.strictEqual(res.status, 200);
+
+    const userRepository = getRepository(User);
+    assert.strictEqual(
+      await userRepository.findOne({ where: { id: remove.id } }),
+      null
+    );
+
+    const kept = await userRepository
+      .createQueryBuilder('user')
+      .addSelect(['user.jellyfinDeviceId'])
+      .where('user.id = :id', { id: keep.id })
+      .getOneOrFail();
+    assert.strictEqual(kept.email, 'keep@seerr.dev');
+    assert.strictEqual(kept.plexId, 8001);
+    assert.strictEqual(kept.jellyfinUserId, 'ddddddddddddddddddddddddddddddd1');
+    assert.strictEqual(kept.jellyfinUsername, 'keepjf');
+    assert.strictEqual(kept.jellyfinDeviceId, 'device-1');
+    // Plex is the media server and the kept user's own: their identity stays.
+    assert.strictEqual(kept.avatar, 'https://plex.tv/keep.png');
+    assert.strictEqual(kept.userType, UserType.PLEX);
+    // The kept user's permissions are not raised by the merge.
+    assert.strictEqual(kept.permissions, Permission.REQUEST);
+
+    const movedRequest = await getRepository(MediaRequest).findOneOrFail({
+      where: { id: request.id },
+      relations: { requestedBy: true, modifiedBy: true },
+    });
+    assert.strictEqual(movedRequest.requestedBy.id, keep.id);
+    assert.strictEqual(movedRequest.modifiedBy?.id, keep.id);
+
+    const movedIssue = await getRepository(Issue).findOneOrFail({
+      where: { id: issue.id },
+      relations: { createdBy: true, comments: { user: true } },
+    });
+    assert.strictEqual(movedIssue.createdBy.id, keep.id);
+    assert.strictEqual(movedIssue.comments[0].user.id, keep.id);
+
+    const blocklist = await getRepository(Blocklist).findOneOrFail({
+      where: { tmdbId: 9003 },
+    });
+    assert.strictEqual(blocklist.user?.id, keep.id);
+
+    const watchlist = await getRepository(Watchlist).find({
+      where: { requestedBy: { id: keep.id } },
+    });
+    assert.deepStrictEqual(
+      watchlist.map((item) => item.tmdbId).sort(),
+      [9001, 9002]
+    );
+
+    const subscriptions = await getRepository(UserPushSubscription).find({
+      where: { user: { id: keep.id } },
+    });
+    assert.deepStrictEqual(subscriptions.map((sub) => sub.endpoint).sort(), [
+      'https://push/a',
+      'https://push/b',
+    ]);
+
+    const savedRule = await getRepository(OverrideRule).findOneOrFail({
+      where: { id: rule.id },
+    });
+    assert.strictEqual(savedRule.users, String(keep.id));
+  });
+
+  it('takes the media server identity from the removed user when it brings it', async () => {
+    const userRepository = getRepository(User);
+    const keep = await userRepository.save(
+      new User({
+        email: 'jfname',
+        avatar: '/avatarproxy/jf-keep',
+        jellyfinUserId: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1',
+        jellyfinUsername: 'jfname',
+        userType: UserType.JELLYFIN,
+      })
+    );
+    const remove = await userRepository.save(
+      new User({
+        email: 'person@seerr.dev',
+        avatar: 'https://plex.tv/person.png',
+        plexId: 8002,
+        plexUsername: 'person',
+        userType: UserType.PLEX,
+      })
+    );
+
+    const admin = await loginAsAdmin();
+    const res = await admin
+      .post(`/api/v1/user/${keep.id}/merge`)
+      .send({ mergeUserId: remove.id });
+
+    assert.strictEqual(res.status, 200);
+
+    const kept = await userRepository.findOneOrFail({ where: { id: keep.id } });
+    assert.strictEqual(kept.plexId, 8002);
+    assert.strictEqual(kept.email, 'person@seerr.dev');
+    assert.strictEqual(kept.avatar, 'https://plex.tv/person.png');
+    assert.strictEqual(kept.userType, UserType.PLEX);
+  });
+
+  it('refuses users with different accounts on the same server, changing nothing', async () => {
+    const { keep, remove } = await savePair();
+    remove.plexId = 8999;
+    await getRepository(User).save(remove);
+
+    const admin = await loginAsAdmin();
+    const res = await admin
+      .post(`/api/v1/user/${keep.id}/merge`)
+      .send({ mergeUserId: remove.id });
+
+    assert.strictEqual(res.status, 422);
+    assert.ok(await getRepository(User).findOne({ where: { id: remove.id } }));
+  });
+
+  it('never removes the owner', async () => {
+    const { keep } = await savePair();
+
+    const admin = await loginAsAdmin();
+    const res = await admin
+      .post(`/api/v1/user/${keep.id}/merge`)
+      .send({ mergeUserId: 1 });
+
+    assert.strictEqual(res.status, 400);
+    assert.ok(await getRepository(User).findOne({ where: { id: 1 } }));
+  });
+
+  it('is not open to user managers who are not admins', async () => {
+    const { keep, remove } = await savePair();
+    remove.permissions = 0;
+    await getRepository(User).save(remove);
+    const manager = await getRepository(User).findOneOrFail({
+      where: { email: 'demo@seerr.dev' },
+    });
+    manager.permissions = Permission.MANAGE_USERS;
+    await getRepository(User).save(manager);
+
+    const agent = request.agent(app);
+    await agent
+      .post('/api/v1/auth/local')
+      .send({ email: 'demo@seerr.dev', password: 'test1234' });
+    const res = await agent
+      .post(`/api/v1/user/${keep.id}/merge`)
+      .send({ mergeUserId: remove.id });
+
+    assert.strictEqual(res.status, 403);
+    assert.ok(await getRepository(User).findOne({ where: { id: remove.id } }));
   });
 });
