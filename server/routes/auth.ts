@@ -282,6 +282,10 @@ authRoutes.post('/plex', async (req, res, next) => {
         user.id === mainUser.id
       ) {
         settings.main.mediaServerType = MediaServerType.PLEX;
+        // Setup picks the media server, so only its sign-in is switched on,
+        // as for a newly created admin above.
+        settings.main.plexLogin = true;
+        settings.main.jellyfinLogin = false;
         await settings.save();
         startJobs();
       }
