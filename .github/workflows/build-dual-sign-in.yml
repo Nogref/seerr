@@ -1,4 +1,4 @@
-# Builds this branch into a Docker image on your own fork and publishes it to
+# Builds the fork's develop branch into a Docker image and publishes it to
 # GitHub's container registry as ghcr.io/<your-account>/seerr:dual-sign-in.
 #
 # One-time setup on your fork:
@@ -7,12 +7,13 @@
 #      DOCKER_TOKEN, a Docker Hub username and a read-only access token. The
 #      Dockerfile builds on Docker Hardened Images (dhi.io), which need a free
 #      Docker account to pull.
-# Then push to the dual-sign-in branch, or run this workflow by hand.
+# Then run this workflow by hand from the Actions tab; every push to develop
+# rebuilds the image too.
 name: Build dual sign-in image
 
 on:
   push:
-    branches: [dual-sign-in]
+    branches: [develop]
   workflow_dispatch:
 
 permissions:

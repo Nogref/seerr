@@ -23,23 +23,29 @@ another image works after restoring your config backup.
 
 ## 1. Build the image
 
-1. Fork `seerr-team/seerr` on GitHub and push this branch to it as
-   `dual-sign-in`.
-2. In the fork, go to **Settings → Actions → General** and allow Actions.
-3. Under **Settings → Secrets and variables → Actions**, add `DOCKER_USERNAME`
+This build lives on the `develop` branch of your fork.
+
+1. In the fork, go to **Settings → Actions → General** and allow Actions.
+2. Under **Settings → Secrets and variables → Actions**, add `DOCKER_USERNAME`
    and `DOCKER_TOKEN`: a Docker Hub username and a read-only access token.
    Seerr builds on Docker Hardened Images, which need a free Docker account.
-4. Under **Settings → General → Default branch**, make `dual-sign-in` the
-   default. GitHub only offers _Run workflow_ for workflows on the default
-   branch.
-5. In **Actions**, run **Build dual sign-in image**. Later pushes to the branch
-   rebuild the image on their own.
+3. In **Actions**, run **Build dual sign-in image**. Every push to `develop`
+   rebuilds the image too.
 
 The image is published as `ghcr.io/<your-account>/seerr:dual-sign-in`. It is
 built for `linux/amd64`; for an ARM server, add `linux/arm64` in
 `.github/workflows/build-dual-sign-in.yml`. If the package is private, either
 make it public under the package's settings or `docker login ghcr.io` on your
 server.
+
+Official Seerr's own workflows (CI, CodeQL, Cypress, docs and others) also run
+on pushes to `develop`, and most of them fail on a fork because they need the
+project's secrets. They change nothing; to silence them, open each one in the
+**Actions** tab and choose **Disable workflow**.
+
+**Do not use GitHub's _Sync fork_ button.** Because `develop` now has these
+changes, it offers to discard them to match official Seerr. Updating to newer
+Seerr means rebasing these commits onto it instead.
 
 ## 2. Switch over from the OIDC fork
 
