@@ -669,8 +669,11 @@ authRoutes.post('/jellyfin', async (req, res, next) => {
       user.avatar = getUserAvatarUrl(user);
 
       //initialize Jellyfin/Emby users with local login
+      // Only on a Jellyfin media server, as upstream does: next to Plex, a
+      // Jellyfin password can be a directory (LDAP) password, which should not
+      // be copied into a separate local login.
       const passedExplicitPassword = body.password && body.password.length > 0;
-      if (passedExplicitPassword) {
+      if (passedExplicitPassword && jellyfinIsPrimary) {
         await user.setPassword(body.password ?? '');
       }
       await userRepository.save(user);

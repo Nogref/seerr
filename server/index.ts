@@ -154,7 +154,15 @@ app
 
     // Users linked to both Plex and Jellyfin take the media server's type, so
     // it has to be refreshed if the media server was changed while stopped.
-    await syncUserTypes();
+    // Cosmetic enough that a failure must not stop the server starting.
+    try {
+      await syncUserTypes();
+    } catch (e) {
+      logger.error('Failed to update user account types', {
+        label: 'Users',
+        errorMessage: e.message,
+      });
+    }
 
     const userRepository = getRepository(User);
     const totalUsers = await userRepository.count();

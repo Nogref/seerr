@@ -490,6 +490,14 @@ describe('new users from the sign-in-only server', () => {
     assert.strictEqual(created.email, 'jellyfinuser');
     assert.strictEqual(created.permissions, 32);
     assert.strictEqual(created.plexId, null);
+
+    // The Jellyfin password is not copied into a local login.
+    const withPassword = await getRepository(User)
+      .createQueryBuilder('user')
+      .addSelect('user.password')
+      .where('user.id = :id', { id: created.id })
+      .getOneOrFail();
+    assert.ok(!withPassword.password);
   });
 
   it('creates a Jellyfin user through Quick Connect when new Jellyfin users are on', async () => {
