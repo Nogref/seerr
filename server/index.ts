@@ -19,6 +19,7 @@ import WebhookAgent from '@server/lib/notifications/agents/webhook';
 import WebPushAgent from '@server/lib/notifications/agents/webpush';
 import checkOverseerrMerge from '@server/lib/overseerrMerge';
 import { getSettings } from '@server/lib/settings';
+import { syncUserTypes } from '@server/lib/userTypes';
 import logger from '@server/logger';
 import clearCookies from '@server/middleware/clearcookies';
 import routes from '@server/routes';
@@ -150,6 +151,10 @@ app
       new WebhookAgent(),
       new WebPushAgent(),
     ]);
+
+    // Users linked to both Plex and Jellyfin take the media server's type, so
+    // it has to be refreshed if the media server was changed while stopped.
+    await syncUserTypes();
 
     const userRepository = getRepository(User);
     const totalUsers = await userRepository.count();

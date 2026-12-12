@@ -18,7 +18,7 @@ import type { User } from '@app/hooks/useUser';
 import { Permission, UserType, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
-import { isPlexPrimary } from '@app/utils/mediaServer';
+import { isJellyfinPrimary, isPlexPrimary } from '@app/utils/mediaServer';
 import { Transition } from '@headlessui/react';
 import {
   BarsArrowDownIcon,
@@ -160,12 +160,20 @@ const UserList = () => {
 
   const [isDeleting, setDeleting] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  // Jellyfin users can also be imported while Jellyfin is only a sign-in
-  // provider next to Plex; they then sign in with their Jellyfin account.
-  const [showJellyfinImportModal, setShowJellyfinImportModal] = useState(false);
-  const jellyfinImportAvailable =
-    isPlexPrimary(settings.currentSettings.mediaServerType) &&
-    settings.currentSettings.jellyfinLogin;
+  // Users of the other server can also be imported while it is only a sign-in
+  // provider; they then sign in with that account.
+  const [showSecondaryImportModal, setShowSecondaryImportModal] =
+    useState(false);
+  const secondaryImport: 'plex' | 'jellyfin' | null = isPlexPrimary(
+    settings.currentSettings.mediaServerType
+  )
+    ? settings.currentSettings.jellyfinLogin
+      ? 'jellyfin'
+      : null
+    : isJellyfinPrimary(settings.currentSettings.mediaServerType) &&
+        settings.currentSettings.plexLogin
+      ? 'plex'
+      : null;
   const [deleteModal, setDeleteModal] = useState<{
     isOpen: boolean;
     user?: User;
@@ -658,17 +666,27 @@ const UserList = () => {
         leave="transition-opacity duration-300"
         leaveFrom="opacity-100"
         leaveTo="opacity-0"
-        show={showJellyfinImportModal}
+        show={showSecondaryImportModal}
       >
-        <JellyfinImportModal
-          onCancel={() => setShowJellyfinImportModal(false)}
-          onComplete={() => {
-            setShowJellyfinImportModal(false);
-            revalidate();
-          }}
-        >
-          {data.pageInfo.results}
-        </JellyfinImportModal>
+        {secondaryImport === 'plex' ? (
+          <PlexImportModal
+            onCancel={() => setShowSecondaryImportModal(false)}
+            onComplete={() => {
+              setShowSecondaryImportModal(false);
+              revalidate();
+            }}
+          />
+        ) : (
+          <JellyfinImportModal
+            onCancel={() => setShowSecondaryImportModal(false)}
+            onComplete={() => {
+              setShowSecondaryImportModal(false);
+              revalidate();
+            }}
+          >
+            {data.pageInfo.results}
+          </JellyfinImportModal>
+        )}
       </Transition>
 
       <div className="flex flex-col justify-between lg:flex-row lg:items-end">
@@ -705,16 +723,19 @@ const UserList = () => {
                       })}
               </span>
             </Button>
-            {jellyfinImportAvailable && (
+            {secondaryImport && (
               <Button
                 className="mt-2 flex-grow sm:mt-0 lg:mr-2"
                 buttonType="primary"
-                onClick={() => setShowJellyfinImportModal(true)}
+                onClick={() => setShowSecondaryImportModal(true)}
               >
                 <InboxArrowDownIcon />
                 <span>
                   {intl.formatMessage(messages.importfrommediaserver, {
-                    mediaServerName: 'Jellyfin',
+                    mediaServerName:
+                      secondaryImport === 'plex'
+                        ? ServerType.PLEX
+                        : ServerType.JELLYFIN,
                   })}
                 </span>
               </Button>

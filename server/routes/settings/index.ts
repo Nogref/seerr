@@ -24,6 +24,7 @@ import { jellyfinFullScanner } from '@server/lib/scanners/jellyfin';
 import { plexFullScanner } from '@server/lib/scanners/plex';
 import type { JobId, Library, MainSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
+import { syncUserTypes } from '@server/lib/userTypes';
 import logger from '@server/logger';
 import { isAuthenticated } from '@server/middleware/auth';
 import discoverSettingRoutes from '@server/routes/settings/discover';
@@ -131,8 +132,15 @@ settingsRoutes.post('/main', async (req, res, next) => {
     });
   }
 
+  const mediaServerChanged =
+    updated.mediaServerType !== settings.main.mediaServerType;
+
   settings.main = updated;
   await settings.save();
+
+  if (mediaServerChanged) {
+    await syncUserTypes();
+  }
 
   return res.status(200).json(filteredMainSettings(req.user, settings.main));
 });

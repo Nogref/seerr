@@ -687,7 +687,7 @@ router.post(
     try {
       const settings = getSettings();
       const userRepository = getRepository(User);
-      const body = req.body as { plexIds: string[] } | undefined;
+      const body = req.body as { plexIds?: string[] } | undefined;
 
       // taken from auth.ts
       const mainUser = await userRepository.findOneOrFail({
@@ -703,18 +703,38 @@ router.post(
         const account = rawUser.$;
 
         if (account.email) {
-          const { user, emailOnly } = await findPlexUserMatch({
-            id: parseInt(account.id),
-            email: account.email,
-          });
+          let user: User | null;
 
-          // The email belongs to a user with another media server account, so
-          // it proves nothing: leave their identity alone, as Plex sign-in does.
-          if (emailOnly) {
-            continue;
+          if (settings.plexIsPrimary) {
+            const match = await findPlexUserMatch({
+              id: parseInt(account.id),
+              email: account.email,
+            });
+
+            // The email belongs to a user with another media server account,
+            // so it proves nothing: leave their identity alone, as Plex
+            // sign-in does.
+            if (match.emailOnly) {
+              continue;
+            }
+
+            user = match.user;
+          } else {
+            // Plex is only a sign-in provider here. The email belongs to the
+            // media server identity, so only accounts already linked by their
+            // Plex ID are matched.
+            user = await userRepository.findOne({
+              where: { plexId: parseInt(account.id) },
+            });
           }
 
-          if (user) {
+          if (user && !settings.plexIsPrimary) {
+            // The avatar and email follow the media server identity; only
+            // refresh what Plex owns.
+            user.plexUsername = account.username;
+            await userRepository.save(user);
+            refreshedUsers += 1;
+          } else if (user) {
             // Update the user's avatar with their Plex thumbnail, in case it changed
             user.avatar = account.thumb;
             user.email = account.email;
@@ -727,7 +747,26 @@ router.post(
             }
             await userRepository.save(user);
             refreshedUsers += 1;
-          } else if (!body || body.plexIds.includes(account.id)) {
+          } else if (!body?.plexIds || body.plexIds.includes(account.id)) {
+            if (
+              !settings.plexIsPrimary &&
+              (await userRepository.exists({
+                where: { email: account.email.toLowerCase() },
+              }))
+            ) {
+              // Another user already has this email. They can link this Plex
+              // account instead, from their profile or by an admin.
+              logger.warn(
+                'Skipped importing a Plex user whose email belongs to an existing user',
+                {
+                  label: 'API',
+                  plexId: account.id,
+                  plexUsername: account.username,
+                }
+              );
+              continue;
+            }
+
             if (await mainPlexTv.checkUserAccess(parseInt(account.id))) {
               const newUser = new User({
                 plexUsername: account.username,
@@ -806,6 +845,24 @@ router.post(
         });
 
         if (!user) {
+          const email = (jellyfinUser?.Name ?? '').toLowerCase();
+
+          if (
+            !jellyfinUser ||
+            (await userRepository.exists({ where: { email } }))
+          ) {
+            // Unknown to the server, or another user already has this name as
+            // their email. An existing user can link this account instead.
+            logger.warn('Skipped importing a Jellyfin user', {
+              label: 'API',
+              jellyfinUserId,
+              reason: jellyfinUser
+                ? 'email belongs to an existing user'
+                : 'not found on the server',
+            });
+            continue;
+          }
+
           const newUser = new User({
             jellyfinUsername: jellyfinUser?.Name,
             jellyfinUserId: jellyfinUser?.Id,
